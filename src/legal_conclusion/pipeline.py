@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 
 from .api import APIClient, GENERATOR, JUDGE, TechnicalError
 from .config import Config
@@ -11,6 +12,7 @@ from .storage import atomic_jsonl, file_hash, file_lock, implementation_hash, re
 from .workflow import bounded_map, build_sample
 
 log = logging.getLogger(__name__)
+REPEATED_HTTP_400_LIMIT = 3
 
 
 async def run(config: Config, *, generator_transport=None, judge_transport=None) -> dict:
@@ -75,7 +77,10 @@ async def _generate(config, selected, digest, journal, generator_transport, judg
             raise ValueError("Final output exists but the run checkpoint is incomplete")
         journal.summary(config, status="running", skipped=skipped)
         if pending:
-            await _process_pending(config, pending, journal, skipped, generator_transport, judge_transport)
+            stop_reason = await _process_pending(config, pending, journal, skipped, generator_transport, judge_transport)
+            if stop_reason is not None:
+                return journal.summary(config, status="stopped_on_repeated_http_400", skipped=skipped,
+                                       fatal_error=stop_reason)
         if len(journal.records) != len(selected):
             return journal.summary(config, status="completed_with_errors", skipped=skipped)
         if file_hash(config.input_path) != digest:
@@ -97,8 +102,13 @@ async def _generate(config, selected, digest, journal, generator_transport, judg
 async def _process_pending(config, pending, journal, skipped, generator_transport, judge_transport):
     generator = APIClient(config, GENERATOR, generator_transport)
     judge = APIClient(config, JUDGE, judge_transport)
+    rejections = Counter()
+    stop_reason = None
 
     async def process(item):
+        nonlocal stop_reason
+        if stop_reason is not None:
+            return
         line, sample = item
         doc_name = sample["doc_name"]
         try:
@@ -106,6 +116,16 @@ async def _process_pending(config, pending, journal, skipped, generator_transpor
         except TechnicalError as exc:
             journal.save_error(doc_name, line, exc)
             log.error("Sample failed doc_name=%s error=%s", doc_name, exc)
+            call = exc.calls[-1]
+            if call.get("status_code") == 400 and stop_reason is None:
+                stage = call["stage"]
+                signature = (stage, str(exc))
+                rejections[signature] += 1
+                if rejections[signature] == REPEATED_HTTP_400_LIMIT and not any(
+                    saved_stage == stage for steps in journal.steps.values() for _, saved_stage in steps
+                ):
+                    stop_reason = f"Stopped scheduling new samples after {REPEATED_HTTP_400_LIMIT} identical errors: {exc}"
+                    log.error("%s", stop_reason)
             return
         journal.save_completed(result, line)
         if not result["approved"]:
@@ -115,6 +135,9 @@ async def _process_pending(config, pending, journal, skipped, generator_transpor
     try:
         for start in range(0, len(pending), config.batch_size):
             await bounded_map(pending[start:start + config.batch_size], config.concurrency, process)
+            if stop_reason is not None:
+                break
             journal.summary(config, status="running", skipped=skipped)
+        return stop_reason
     finally:
         await asyncio.gather(generator.close(), judge.close())

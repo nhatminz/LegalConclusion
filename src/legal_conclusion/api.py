@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 import time
 from importlib.resources import files
 from uuid import uuid4
@@ -30,6 +31,46 @@ class PermanentHTTPError(RuntimeError):
 
 class InvalidResponse(ValueError):
     pass
+
+
+def server_error_details(response: httpx.Response, api_key: str) -> dict[str, str]:
+    """Extract the provider's error without storing the request or raw response."""
+    try:
+        payload = response.json()
+    except (ValueError, RecursionError):
+        payload = None
+
+    raw = payload.get("error", payload) if isinstance(payload, dict) else payload
+    if isinstance(raw, str):
+        raw = {"message": raw}
+    elif not isinstance(raw, dict):
+        raw = {}
+    detail = raw.get("detail")
+    if isinstance(detail, str):
+        raw = {**raw, "message": raw.get("message") or detail}
+    elif isinstance(detail, list) and detail and isinstance(detail[0], dict):
+        item = detail[0]
+        location = item.get("loc")
+        param = None
+        if isinstance(location, list):
+            param = ".".join(str(part) for part in location if isinstance(part, (str, int)))
+        raw = {**raw, "message": raw.get("message") or item.get("msg"),
+               "param": raw.get("param") or param, "type": raw.get("type") or item.get("type")}
+    if not raw.get("message") and response.headers.get("content-type", "").lower().startswith("text/plain"):
+        raw = {**raw, "message": response.text}
+
+    result = {}
+    for field in ("message", "type", "code", "param"):
+        value = raw.get(field)
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            value = str(value)
+            if api_key and api_key != "EMPTY":
+                value = value.replace(api_key, "[redacted]")
+            value = re.sub(r"(?i)\bbearer\s+[^\s,;]+", "Bearer [redacted]", value)
+            value = " ".join(value.split())
+            if value:
+                result[field] = value[:500] + "…" if len(value) > 500 else value
+    return result
 
 
 def messages_for(stage: str, payload: dict, repair: str | None) -> list[dict]:
@@ -86,6 +127,7 @@ class APIClient:
             call = {
                 "role": self.role, "stage": stage, "request_id": request_id, "attempt": attempt + 1,
                 "model": self.settings.model, "thinking_parameters": self.thinking,
+                "max_tokens": body["max_tokens"], "response_format": body["response_format"]["type"],
             }
             calls.append(call)
             log.info("API role=%s doc_name=%s stage=%s request=%s attempt=%d",
@@ -98,15 +140,19 @@ class APIClient:
                 )
                 status = response.status_code
                 call["status_code"] = status
-                if status in {408, 409, 429} or status >= 500:
-                    try:
-                        retry_after = max(0.0, min(float(response.headers.get("retry-after", "0")), 60.0))
-                    except ValueError:
-                        pass
-                    raise httpx.HTTPStatusError(f"HTTP {status}", request=response.request, response=response)
                 if not response.is_success:
-                    hint = " (check endpoint and response format support)" if status == 400 else ""
-                    raise PermanentHTTPError(f"{self.role} HTTP {status}{hint}")
+                    details = server_error_details(response, self.settings.api_key)
+                    if details:
+                        call["server_error"] = details
+                    if status in {408, 409, 429} or status >= 500:
+                        try:
+                            retry_after = max(0.0, min(float(response.headers.get("retry-after", "0")), 60.0))
+                        except ValueError:
+                            pass
+                        raise httpx.HTTPStatusError(f"HTTP {status}", request=response.request, response=response)
+                    message = details.get("message") or response.reason_phrase
+                    field = f" [{details['param']}]" if details.get("param") else ""
+                    raise PermanentHTTPError(f"{self.role} HTTP {status}{field}: {message}")
                 try:
                     data = response.json()
                     choice = data["choices"][0]

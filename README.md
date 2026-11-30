@@ -86,6 +86,19 @@ Mỗi lượt chạy lưu các file sau trong `$PROJECT_ROOT/outputs/<RUN_ID>/`.
 | `rubric_generation_summary.json` | Số completed, failed, pending, approved, warnings, criteria, revisions và lần gọi API theo role. Retry HTTP và JSON được đếm riêng với các bước logic |
 | `run.log` | Log xử lý theo role, startup, retry, lỗi và kết quả từng sample |
 
+### Xử lý HTTP 400
+
+Thử một sample với cấu hình đang lỗi và xem `server_error` trong `errors.jsonl` hoặc dòng `Sample failed` trong `run.log`.
+
+```bash
+RUN_ID=probe_http400 LIMIT=1 BATCH_SIZE=1 CONCURRENCY=1 bash scripts/generate_rubrics.sh
+tail -n 1 "$PROJECT_ROOT/outputs/probe_http400/errors.jsonl"
+```
+
+Nếu server từ chối `json_schema`, đặt `GENERATOR_RESPONSE_FORMAT=json_object` trong lượt thử mới khi endpoint hỗ trợ chế độ đó. Nếu lỗi xuất phát từ Judge, dùng `JUDGE_RESPONSE_FORMAT=json_object`. Pipeline vẫn kiểm tra schema trong Python. Nếu lỗi báo `max_tokens` hoặc context, điều chỉnh `GENERATOR_MAX_OUTPUT_TOKENS` hoặc `JUDGE_MAX_OUTPUT_TOKENS` theo giới hạn endpoint và độ dài prompt. Nếu lỗi báo model, kiểm tra URL và tên model của role tương ứng.
+
+Khi gặp ba lỗi HTTP 400 giống nhau ở một bước chưa có kết quả thành công, pipeline dừng nhận sample mới và ghi `stopped_on_repeated_http_400` trong summary. Sample chưa bắt đầu vẫn là `pending`. Nếu server được sửa mà cấu hình request và phiên bản code giữ nguyên, resume lượt đó. Nếu đổi token budget, response format, URL hoặc model, dùng `RUN_ID` mới.
+
 ## Biến môi trường
 
 Sửa giá trị mặc định sau `:-` ở đầu [scripts/generate_rubrics.sh](scripts/generate_rubrics.sh) hoặc truyền biến khi chạy lệnh. Các biến có tiền tố `GENERATOR_` và `JUDGE_` cho phép cấu hình hai role riêng. Giá trị trống dùng cấu hình chung.

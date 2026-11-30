@@ -214,6 +214,75 @@ def test_technical_retries_do_not_consume_revisions(make_run):
     assert read_jsonl(config.run_dir / ERRORS) == []
 
 
+def test_http_400_logs_provider_error_and_request_settings(make_run):
+    config, _ = make_run(GENERATOR_API_KEY="fixture-test-key", API_MAX_RETRIES="3", JSON_RETRIES="2")
+    calls = 0
+
+    def generator(request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(400, json={"error": {
+            "message": "json_schema is unavailable.\nAuthorization: Bearer fixture-test-key",
+            "param": "response_format", "type": "BadRequestError", "code": 400,
+            "input": "PRIVATE_REQUEST_PAYLOAD",
+        }})
+
+    summary = execute(config, generator, assert_never_called)
+    assert calls == 1 and summary["status"] == "completed_with_errors"
+    assert summary["counts"]["failed"] == 1
+    [error] = read_jsonl(config.run_dir / ERRORS)
+    [call] = error["calls"]
+    assert call["server_error"] == {
+        "message": "json_schema is unavailable. Authorization: Bearer [redacted]",
+        "param": "response_format", "type": "BadRequestError", "code": "400",
+    }
+    assert call["status_code"] == 400 and call["max_tokens"] == 65536 and call["response_format"] == "json_schema"
+    assert "HTTP 400 [response_format]: json_schema is unavailable" in error["error"]
+    log = (config.run_dir / "run.log").read_text()
+    assert error["error"] in log
+    assert "fixture-test-key" not in log + str(error)
+    assert "PRIVATE_REQUEST_PAYLOAD" not in log + str(error)
+
+
+def test_repeated_http_400_stops_new_samples_and_keeps_pending_for_resume(make_run):
+    config, _ = make_run(8, CONCURRENCY="1", BATCH_SIZE="2")
+
+    def generator(request):
+        return httpx.Response(400, json={"detail": [{
+            "loc": ["body", "max_tokens"], "msg": "Requested max_tokens is too large.",
+            "type": "value_error", "input": 65536,
+        }]})
+
+    summary = execute(config, generator, assert_never_called)
+    assert summary["status"] == "stopped_on_repeated_http_400"
+    assert summary["counts"]["failed"] == 3 and summary["counts"]["pending"] == 5
+    assert "Requested max_tokens is too large" in summary["fatal_error"]
+    errors = read_jsonl(config.run_dir / ERRORS)
+    assert len(errors) == 3
+    assert errors[0]["calls"][0]["server_error"]["param"] == "body.max_tokens"
+    assert not config.final_path.exists()
+
+    resumed = execute(replace(config, resume=True), lambda _: completion(candidate()), lambda _: completion(review()))
+    assert resumed["counts"]["completed"] == 8 and resumed["counts"]["failed"] == 0
+
+
+def test_http_400_after_a_successful_stage_does_not_stop_other_samples(make_run):
+    config, _ = make_run(5, CONCURRENCY="1")
+
+    def generator(request):
+        _, payload = unpack(request)
+        if payload["source"]["doc_name"] in {"doc-1", "doc-2", "doc-3"}:
+            return httpx.Response(400, text="Prompt exceeds the context limit.")
+        return completion(candidate())
+
+    summary = execute(config, generator, lambda _: completion(review()))
+    assert summary["status"] == "completed_with_errors"
+    assert summary["counts"]["completed"] == 2 and summary["counts"]["failed"] == 3
+    assert read_jsonl(config.run_dir / ERRORS)[0]["calls"][0]["server_error"]["message"] == (
+        "Prompt exceeds the context limit."
+    )
+
+
 def test_bound_applies_to_full_sample_workflow_across_roles(make_run):
     config, samples = make_run(12, CONCURRENCY="3", BATCH_SIZE="9")
     active, seen = set(), Counter()
