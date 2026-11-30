@@ -1,9 +1,10 @@
 import json
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from legal_conclusion.config import Config, thinking_parameters
-from legal_conclusion.schema import parse_response, validate
+from legal_conclusion.schema import parse_response, schema, validate
 from conftest import candidate, problem, review, source_sample
 
 
@@ -30,6 +31,19 @@ def test_rejects_invalid_flat_structure_and_ids(value):
 def test_rejects_duplicate_json_keys():
     with pytest.raises(ValueError, match="Duplicate JSON key"):
         parse_response('{"criteria": [], "criteria": []}', "generation")
+
+
+@pytest.mark.parametrize(("stage", "array_name"), [
+    ("generation", "criteria"), ("revision", "criteria"),
+    ("revision", "revision_notes"), ("quality_judge", "problems"),
+])
+def test_patterned_criterion_id_has_no_xgrammar_incompatible_length_bound(stage, array_name):
+    id_schema = schema(stage)["properties"][array_name]["items"]["properties"]["criterion_id"]
+    assert "pattern" in id_schema
+    assert {"minLength", "maxLength"}.isdisjoint(id_schema)
+    validator = Draft202012Validator(id_schema)
+    assert validator.is_valid("C12")
+    assert all(not validator.is_valid(value) for value in ["", "C", "C0", "C01", "X1"])
 
 
 def test_revision_schema_keeps_rebuttal_and_requires_notes():

@@ -88,6 +88,8 @@ Mỗi lượt chạy lưu các file sau trong `$PROJECT_ROOT/outputs/<RUN_ID>/`.
 
 ### Xử lý HTTP 400
 
+Khi log báo engine đã chọn `xgrammar` và request chuyển sang `guidance`, cập nhật ba schema `generation`, `revision` và `quality_judge`. Regex của `criterion_id` tự yêu cầu ID khác rỗng, nên bỏ `minLength` dư thừa ở trường này giúp vLLM dùng `xgrammar` với `response_format=json_schema`. [Bộ kiểm tra schema của vLLM](https://docs.vllm.ai/en/stable/api/vllm/v1/structured_output/backend_xgrammar/#vllm.v1.structured_output.backend_xgrammar.has_xgrammar_unsupported_json_features)
+
 Thử một sample với cấu hình đang lỗi và xem `server_error` trong `errors.jsonl` hoặc dòng `Sample failed` trong `run.log`.
 
 ```bash
