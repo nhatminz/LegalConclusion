@@ -1,0 +1,110 @@
+# LegalConclusion
+
+Chuẩn bị dataset 570 bản án theo Rule Application, sau đó sinh rubric tiếng Việt cho một kết luận chung của mỗi bản án. Generator và Quality Judge dùng hai API client độc lập. Rubric final có dạng `{"rubrics":{"criteria":[{"criterion_id":"C1","description":"…","evidence":"…"}]}}`.
+
+## Cài đặt trên B200
+
+Chạy từ thư mục source. `PROJECT_ROOT` là thư mục dữ liệu và outputs trên B200. Nếu source nằm ở checkout khác, vào checkout đó trước và giữ `PROJECT_ROOT` trỏ tới storage.
+
+```bash
+cd /workspace/storage-shared/nlp/users/minhpn19/LegalConclusion
+export PROJECT_ROOT=/workspace/storage-shared/nlp/users/minhpn19/LegalConclusion
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[notebook,test]'
+python -m ipykernel install --sys-prefix --name legal-conclusion --display-name 'Python (LegalConclusion)'
+```
+
+Cần Python 3.10 trở lên.
+
+## 1. Chuẩn bị dataset
+
+```bash
+python -m nbconvert --to notebook --execute \
+  --ExecutePreprocessor.kernel_name=legal-conclusion \
+  --output prepare_conclusion_dataset.executed.ipynb \
+  prepare_conclusion_dataset.ipynb
+```
+
+Có thể mở [prepare_conclusion_dataset.ipynb](prepare_conclusion_dataset.ipynb) trong Jupyter và chạy với kernel **Python (LegalConclusion)**. Notebook mặc định đọc hai file sau.
+
+- `/workspace/storage-shared/nlp/users/minhpn19/LegalApplication/input/input_temp_18_11/input_conclusion.jsonl`
+- `/workspace/storage-shared/nlp/users/haipl/IssueSpotting/600_rule_application_v2.jsonl`
+
+Đầu ra là `$PROJECT_ROOT/input/temp_570_conclusion.jsonl`. Notebook ưu tiên facts khớp chính xác, sau đó dùng Unicode NFC và chuẩn hóa khoảng trắng. Khi facts bị trùng, notebook có thể dùng `input.application` và `expected_answer` của hai nguồn để phân biệt các cặp có đủ căn cứ. Báo cáo ghi số dòng và ứng viên của các trường hợp còn mơ hồ, nhóm dữ liệu trùng, các mẫu loại, phân bố category và các mẫu đổi issues hoặc rules. Nếu mapping chưa đạt, xem báo cáo trước khi xuất dataset. Giá trị `citation_str: null` được giữ nguyên khi nguồn Rule Application dẫn cả văn bản.
+
+Có thể đặt `CONCLUSION_SOURCE_JSONL`, `APPLICATION_SOURCE_JSONL`, `PREPARED_OUTPUT_JSONL`, `EXPECTED_CONCLUSION_COUNT` và `EXPECTED_APPLICATION_COUNT` để chạy với nguồn khác hoặc fixture.
+
+## 2. Chạy thử 10 samples
+
+```bash
+RUN_ID=smoke10 LIMIT=10 CONCURRENCY=10 bash scripts/generate_rubrics.sh
+```
+
+Pipeline kiểm tra đủ 570 records đầu vào rồi chọn 10 records đầu tiên. File thử mặc định nằm tại `$PROJECT_ROOT/input/final/final_rule_conclusion_smoke10.jsonl`.
+
+## 3. Chạy đủ 570 samples
+
+```bash
+RUN_ID=conclusion570 LIMIT=all bash scripts/generate_rubrics.sh
+```
+
+Khi đủ 570 rubric, pipeline xuất `$PROJECT_ROOT/input/final/final_570_rule_conclusion.jsonl` theo thứ tự input. File giữ tất cả trường của record đã chuẩn bị và bổ sung `rubrics`. Pipeline lưu từng sample hoàn tất vào journal ngay. Trong lúc chạy hoặc nếu còn lỗi kỹ thuật, đọc `rubric_records.jsonl` để xem phần đã hoàn tất. Giá trị `completed_with_errors` trong summary đi kèm exit code 1 và danh sách mẫu cần resume.
+
+Hai role mặc định gọi `http://172.29.116.48:8000/v1` với `DeepSeek-V4.1-Flash-1017`, `max_tokens=65536` và `chat_template_kwargs={"thinking":true,"reasoning_effort":100}`. Mỗi batch mặc định có 100 mẫu và tối đa 100 mẫu có thể hoạt động đồng thời qua toàn bộ workflow. Mỗi mẫu có tối đa bốn vòng sửa sau lần sinh đầu tiên. Khi Judge chưa duyệt sau vòng 4, pipeline lưu candidate được xếp cao nhất dựa trên lỗi correctness, thiếu sót coverage và các lỗi major/minor. Cảnh báo và lỗi còn lại nằm trong journal riêng.
+
+## 4. Resume và đọc kết quả
+
+Giữ nguyên `RUN_ID`, `LIMIT`, input, output, model, cấu hình sinh và phiên bản code của lượt chạy. Có thể điều chỉnh concurrency, batch size, timeout, retry hoặc API key khi resume.
+
+```bash
+RESUME=1 RUN_ID=conclusion570 LIMIT=all bash scripts/generate_rubrics.sh
+# Nếu lượt cần tiếp tục là smoke10
+RESUME=1 RUN_ID=smoke10 LIMIT=10 CONCURRENCY=10 bash scripts/generate_rubrics.sh
+```
+
+Resume bỏ qua các sample đã hoàn tất và bắt đầu từ bước chưa được lưu đối với sample đang dở. Ví dụ, nếu đã lưu candidate nhưng Judge gặp lỗi kỹ thuật, resume sẽ tiếp tục từ Judge với candidate đã lưu. Khi journal đầy đủ, có thể tái xuất một file final bị thiếu mà không gọi API.
+
+```bash
+tail -f "$PROJECT_ROOT/outputs/conclusion570/run.log"
+cat "$PROJECT_ROOT/outputs/conclusion570/rubric_generation_summary.json"
+```
+
+Mỗi lượt chạy lưu các file sau trong `$PROJECT_ROOT/outputs/<RUN_ID>/`.
+
+| File | Nội dung |
+| --- | --- |
+| `config.json` | Cấu hình, checksum input và code |
+| `rubric_steps.jsonl` | Checkpoint từng bước thành công, gồm lần gọi API và kết quả |
+| `rubric_records.jsonl` | Dataset record của mẫu hoàn tất cùng metadata chọn rubric |
+| `rubric_quality_reviews.jsonl` | Candidate, feedback và revision notes của từng lượt Judge. Sự kiện `final_selection` lưu candidate được chọn |
+| `rubric_warnings.jsonl` | Mẫu đã lưu sau bốn vòng sửa với lỗi chất lượng còn lại |
+| `errors.jsonl` | Lỗi kỹ thuật và các lần gọi API của bước thất bại |
+| `rubric_generation_summary.json` | Số completed, failed, pending, approved, warnings, criteria, revisions và lần gọi API theo role. Retry HTTP và JSON được đếm riêng với các bước logic |
+| `run.log` | Log xử lý theo role, startup, retry, lỗi và kết quả từng sample |
+
+## Biến môi trường
+
+| Biến | Mặc định |
+| --- | --- |
+| `PROJECT_ROOT` | `/workspace/storage-shared/nlp/users/minhpn19/LegalConclusion` |
+| `INPUT_JSONL`, `FINAL_OUTPUT_JSONL`, `OUTPUT_DIR` | Đường dẫn theo `PROJECT_ROOT` |
+| `RUN_ID`, `RESUME`, `LIMIT`, `EXPECTED_COUNT` | ID tự tạo, `0`, `all`, `570` |
+| `BASE_URL`, `MODEL`, `THINKING_MODE` | `http://172.29.116.48:8000/v1`, `DeepSeek-V4.1-Flash-1017`, `deepseek_vllm_max` |
+| `API_KEY`, `GENERATOR_API_KEY`, `JUDGE_API_KEY` | `EMPTY`. Hai role dùng `API_KEY` nếu chưa đặt key riêng |
+| `BATCH_SIZE`, `CONCURRENCY`, `MAX_OUTPUT_TOKENS` | `100`, `100` (chấp nhận 1–100), `65536` |
+| `RESPONSE_FORMAT` | `json_schema`. Có thể chọn `json_object` và pipeline vẫn kiểm tra schema tại client |
+| `API_TIMEOUT_SECONDS`, `API_MAX_RETRIES`, `JSON_RETRIES`, `RETRY_BACKOFF_SECONDS` | `1800`, `3`, `2`, `2` |
+| `PYTHON_BIN` | `python3` |
+
+## Test trên máy phát triển
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+Tests dùng fixtures cục bộ và `httpx.MockTransport`.

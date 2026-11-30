@@ -1,0 +1,111 @@
+{
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "doc_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "facts_clean": {
+          "type": "string",
+          "minLength": 1
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "law_str": {
+                "type": "string"
+              },
+              "citation_str": {
+                "type": ["string", "null"]
+              },
+              "context_text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "law_str",
+              "citation_str",
+              "context_text"
+            ]
+          }
+        },
+        "application": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "facts_clean",
+        "issues",
+        "rules",
+        "application"
+      ]
+    },
+    "expected_answer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rubrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "criterion_id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^C[1-9][0-9]*$"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "criterion_id",
+              "description",
+              "evidence"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "criteria"
+      ]
+    }
+  },
+  "required": [
+    "doc_name",
+    "category",
+    "input",
+    "expected_answer",
+    "rubrics"
+  ]
+}

@@ -1,0 +1,68 @@
+import json
+
+import pytest
+
+from legal_conclusion.config import Config
+from legal_conclusion.schema import parse_response, validate
+from conftest import candidate, problem, review, source_sample
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def test_schema_accepts_paraphrased_evidence_and_unbounded_criteria():
+    rubric = {"criteria": [
+        {"criterion_id": f"C{i}", "description": "Tuyên trách nhiệm phù hợp.", "evidence": "Chấp nhận yêu cầu."}
+        for i in range(1, 31)
+    ]}
+    assert parse_response(f"\ufeff```json\n{encode(rubric)}\n```", "generation") == rubric
+    validate("final_dataset", {**source_sample("a"), "rubrics": rubric})
+
+
+@pytest.mark.parametrize("value", [candidate(groups=[]), {"criteria": []}, candidate(" "),
+                                  {"criteria": [candidate()["criteria"][0]] * 2}])
+def test_rejects_invalid_flat_structure_and_ids(value):
+    with pytest.raises(ValueError):
+        parse_response(encode(value), "generation")
+
+
+def test_rejects_duplicate_json_keys():
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        parse_response('{"criteria": [], "criteria": []}', "generation")
+
+
+def test_revision_schema_keeps_rebuttal_and_requires_notes():
+    with pytest.raises(ValueError):
+        parse_response(encode(candidate()), "revision")
+    value = candidate(revision_notes=[{"action": "disagreed", "explanation": "Mức cụ thể mang tính tùy nghi."}])
+    assert parse_response(encode(value), "revision") == value
+
+
+def test_review_cannot_approve_major_or_point_to_unknown_ids():
+    for value in (
+        review(problems=[problem()]),
+        review(missing=[{"description": "Nội dung thiếu.", "evidence": "Gold."}]),
+        review(False, problems=[{**problem(), "criterion_id": "C2"}]),
+    ):
+        with pytest.raises(ValueError):
+            parse_response(encode(value), "quality_judge", candidate=candidate())
+    minor = review(problems=[problem("specificity", "minor")])
+    assert parse_response(encode(minor), "quality_judge", candidate=candidate()) == minor
+
+
+def test_b200_defaults_and_concurrency_cap():
+    config = Config.from_env({})
+    root = "/workspace/storage-shared/nlp/users/minhpn19/LegalConclusion"
+    assert str(config.input_path) == f"{root}/input/temp_570_conclusion.jsonl"
+    assert str(config.final_path) == f"{root}/input/final/final_570_rule_conclusion.jsonl"
+    assert str(config.output_dir) == f"{root}/outputs"
+    assert config.batch_size == config.concurrency == 100
+    assert config.expected_count == 570 and config.max_output_tokens == 65536
+    assert config.base_url == "http://172.29.116.48:8000/v1"
+    assert config.model == "DeepSeek-V4.1-Flash-1017"
+    assert config.thinking_mode == "deepseek_vllm_max"
+    with pytest.raises(ValueError, match="CONCURRENCY must be in 1..100"):
+        Config.from_env({"CONCURRENCY": "101"})
+    smoke = Config.from_env({"RUN_ID": "smoke10", "LIMIT": "10"})
+    assert smoke.final_path.name == "final_rule_conclusion_smoke10.jsonl"

@@ -1,0 +1,14 @@
+.venv/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+prepare_conclusion_dataset.executed.ipynb
+.venv*/
+.cache/
+cache/
+*_cache/
+outputs/
+output/
+.env
+*.key

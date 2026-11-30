@@ -1,0 +1,85 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "approved": {
+      "type": "boolean"
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "criterion_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^C[1-9][0-9]*$"
+          },
+          "severity": {
+            "enum": [
+              "major",
+              "minor"
+            ]
+          },
+          "dimension": {
+            "enum": [
+              "correctness",
+              "coverage",
+              "relevance",
+              "input_feasibility",
+              "specificity",
+              "non_redundancy",
+              "numerical_requirements"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "suggestion": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "severity",
+          "dimension",
+          "description",
+          "suggestion"
+        ]
+      }
+    },
+    "missing_criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "description",
+          "evidence"
+        ]
+      }
+    },
+    "overall_feedback": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "approved",
+    "problems",
+    "missing_criteria",
+    "overall_feedback"
+  ]
+}
