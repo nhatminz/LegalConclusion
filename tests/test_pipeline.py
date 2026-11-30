@@ -66,6 +66,43 @@ def test_independent_roles_send_full_source_and_max_reasoning(make_run):
     assert read_jsonl(config.run_dir / WARNINGS) == []
 
 
+def test_role_overrides_are_used_in_http_requests_and_saved_for_resume(make_run):
+    config, _ = make_run(
+        BASE_URL="http://shared.local/v1", MODEL="shared-model", REASONING_EFFORT="25",
+        GENERATOR_BASE_URL="http://generator.local:8001/v1", GENERATOR_MODEL="generator-model",
+        GENERATOR_THINKING_MODE="off", GENERATOR_REASONING_EFFORT="37", GENERATOR_MAX_OUTPUT_TOKENS="8192",
+        JUDGE_BASE_URL="http://judge.local:8002/v1/", JUDGE_MODEL="judge-model",
+        JUDGE_REASONING_EFFORT="xhigh", JUDGE_RESPONSE_FORMAT="json_object",
+    )
+
+    def generator(request):
+        body, _ = unpack(request)
+        assert str(request.url) == "http://generator.local:8001/v1/chat/completions"
+        assert body["model"] == "generator-model" and body["max_tokens"] == 8192
+        assert body["chat_template_kwargs"] == {"thinking": True, "reasoning_effort": 37}
+        assert body["response_format"]["type"] == "json_schema"
+        return completion(candidate())
+
+    def judge(request):
+        body, _ = unpack(request)
+        assert str(request.url) == "http://judge.local:8002/v1/chat/completions"
+        assert body["model"] == "judge-model" and body["max_tokens"] == 65536
+        assert body["chat_template_kwargs"] == {"thinking": True, "reasoning_effort": 75}
+        assert body["response_format"] == {"type": "json_object"}
+        return completion(review())
+
+    execute(config, generator, judge)
+    identity = strict_json((config.run_dir / "config.json").read_text())["identity"]
+    assert identity["generator"]["chat_template_kwargs"]["reasoning_effort"] == 37
+    assert identity["judge"]["base_url"] == "http://judge.local:8002/v1"
+
+    same_effort = replace(config, resume=True, judge=replace(config.judge, thinking_mode="75"))
+    assert execute(same_effort, assert_never_called, assert_never_called)["counts"]["skipped_on_resume"] == 1
+    changed_effort = replace(config, resume=True, judge=replace(config.judge, thinking_mode="max"))
+    with pytest.raises(ValueError, match="differ from config.json"):
+        execute(changed_effort, assert_never_called, assert_never_called)
+
+
 def test_revision_fixes_and_rebuts_feedback_and_judge_receives_notes(make_run):
     config, _ = make_run()
     notes = [

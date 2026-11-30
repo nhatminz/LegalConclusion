@@ -53,6 +53,8 @@ async def run(config: Config, *, generator_transport=None, judge_transport=None)
             try:
                 snapshot = config.snapshot(digest, implementation_hash())
                 journal = RunJournal(config, selected, snapshot)
+                for role in ("generator", "judge"):
+                    log.info("Model settings role=%s %s", role, snapshot["identity"][role])
                 return await _generate(config, selected, digest, journal, generator_transport, judge_transport)
             except BaseException:
                 log.exception("Run stopped run_id=%s", config.run_id)

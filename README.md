@@ -88,15 +88,33 @@ Mỗi lượt chạy lưu các file sau trong `$PROJECT_ROOT/outputs/<RUN_ID>/`.
 
 ## Biến môi trường
 
+Sửa giá trị mặc định sau `:-` ở đầu [scripts/generate_rubrics.sh](scripts/generate_rubrics.sh) hoặc truyền biến khi chạy lệnh. Các biến có tiền tố `GENERATOR_` và `JUDGE_` cho phép cấu hình hai role riêng. Giá trị trống dùng cấu hình chung.
+
+```bash
+RUN_ID=smoke_custom LIMIT=10 CONCURRENCY=5 BATCH_SIZE=10 \
+  GENERATOR_BASE_URL=http://generator-host:8000/v1 GENERATOR_MODEL=generator-model \
+  GENERATOR_REASONING_EFFORT=100 \
+  JUDGE_BASE_URL=http://judge-host:8000/v1 JUDGE_MODEL=judge-model \
+  JUDGE_REASONING_EFFORT=75 \
+  bash scripts/generate_rubrics.sh
+```
+
+Với mỗi role, pipeline ưu tiên effort riêng, rồi thinking mode riêng, effort chung và thinking mode chung. Effort chấp nhận số nguyên 1–100 hoặc `low=25`, `high=50`, `xhigh=75`, `max=100` theo DeepSeek vLLM. Đặt thinking mode là `default` để bỏ `chat_template_kwargs` khi endpoint dùng cấu hình reasoning riêng. `on` hoặc `off` chỉ gửi cờ `thinking`.
+
+`CONCURRENCY` giới hạn số sample đang chạy đồng thời qua toàn bộ các bước và vòng sửa. `BATCH_SIZE` là số sample trong mỗi đợt, nên mức đồng thời thực tế cũng bị giới hạn bởi số sample của đợt. `LIMIT` là tổng số sample được chọn từ đầu file. Cấu hình đã áp dụng cho hai role được lưu trong `config.json` và `run.log`.
+
 | Biến | Mặc định |
 | --- | --- |
 | `PROJECT_ROOT` | `/workspace/storage-shared/nlp/users/minhpn19/LegalConclusion` |
 | `INPUT_JSONL`, `FINAL_OUTPUT_JSONL`, `OUTPUT_DIR` | Đường dẫn theo `PROJECT_ROOT` |
 | `RUN_ID`, `RESUME`, `LIMIT`, `EXPECTED_COUNT` | ID tự tạo, `0`, `all`, `570` |
-| `BASE_URL`, `MODEL`, `THINKING_MODE` | `http://172.29.116.48:8000/v1`, `DeepSeek-V4.1-Flash-1017`, `deepseek_vllm_max` |
+| `BASE_URL`, `MODEL`, `THINKING_MODE`, `REASONING_EFFORT` | `http://172.29.116.48:8000/v1`, `DeepSeek-V4.1-Flash-1017`, `deepseek_vllm_max`, trống |
+| `GENERATOR_BASE_URL`, `GENERATOR_MODEL`, `GENERATOR_THINKING_MODE`, `GENERATOR_REASONING_EFFORT` | Dùng cấu hình chung khi để trống |
+| `JUDGE_BASE_URL`, `JUDGE_MODEL`, `JUDGE_THINKING_MODE`, `JUDGE_REASONING_EFFORT` | Dùng cấu hình chung khi để trống |
 | `API_KEY`, `GENERATOR_API_KEY`, `JUDGE_API_KEY` | `EMPTY`. Hai role dùng `API_KEY` nếu chưa đặt key riêng |
 | `BATCH_SIZE`, `CONCURRENCY`, `MAX_OUTPUT_TOKENS` | `100`, `100` (chấp nhận 1–100), `65536` |
 | `RESPONSE_FORMAT` | `json_schema`. Có thể chọn `json_object` và pipeline vẫn kiểm tra schema tại client |
+| `GENERATOR_MAX_OUTPUT_TOKENS`, `JUDGE_MAX_OUTPUT_TOKENS`, `GENERATOR_RESPONSE_FORMAT`, `JUDGE_RESPONSE_FORMAT` | Dùng cấu hình chung khi để trống |
 | `API_TIMEOUT_SECONDS`, `API_MAX_RETRIES`, `JSON_RETRIES`, `RETRY_BACKOFF_SECONDS` | `1800`, `3`, `2`, `2` |
 | `PYTHON_BIN` | `python3` |
 

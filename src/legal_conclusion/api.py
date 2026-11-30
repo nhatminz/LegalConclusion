@@ -54,7 +54,8 @@ class APIClient:
     def __init__(self, config: Config, role: str, transport: httpx.AsyncBaseTransport | None = None):
         self.config = config
         self.role = role
-        self.key = config.generator_api_key if role == GENERATOR else config.judge_api_key
+        self.settings = config.generator if role == GENERATOR else config.judge
+        self.thinking = thinking_parameters(self.settings.thinking_mode)
         self.http = httpx.AsyncClient(
             timeout=config.api_timeout, transport=transport, trust_env=False,
             limits=httpx.Limits(max_connections=config.concurrency, max_keepalive_connections=config.concurrency),
@@ -64,13 +65,13 @@ class APIClient:
         await self.http.aclose()
 
     def body(self, stage: str, payload: dict, repair: str | None = None) -> dict:
-        response_format = {"type": self.config.response_format}
-        if self.config.response_format == "json_schema":
+        response_format = {"type": self.settings.response_format}
+        if self.settings.response_format == "json_schema":
             response_format["json_schema"] = {"name": f"conclusion_{stage}", "strict": True, "schema": schema(stage)}
         return {
-            "model": self.config.model, "messages": messages_for(stage, payload, repair),
-            "stream": False, "max_tokens": self.config.max_output_tokens, "response_format": response_format,
-            **thinking_parameters(self.config.thinking_mode),
+            "model": self.settings.model, "messages": messages_for(stage, payload, repair),
+            "stream": False, "max_tokens": self.settings.max_output_tokens, "response_format": response_format,
+            **self.thinking,
         }
 
     async def _backoff(self, attempt: int, retry_after: float = 0) -> None:
@@ -84,7 +85,7 @@ class APIClient:
             start = time.monotonic()
             call = {
                 "role": self.role, "stage": stage, "request_id": request_id, "attempt": attempt + 1,
-                "thinking_parameters": thinking_parameters(self.config.thinking_mode),
+                "model": self.settings.model, "thinking_parameters": self.thinking,
             }
             calls.append(call)
             log.info("API role=%s doc_name=%s stage=%s request=%s attempt=%d",
@@ -92,8 +93,8 @@ class APIClient:
             retry_after = 0.0
             try:
                 response = await self.http.post(
-                    self.config.base_url + "/chat/completions", json=body,
-                    headers={"Authorization": f"Bearer {self.key}", "X-Request-ID": request_id},
+                    self.settings.base_url + "/chat/completions", json=body,
+                    headers={"Authorization": f"Bearer {self.settings.api_key}", "X-Request-ID": request_id},
                 )
                 status = response.status_code
                 call["status_code"] = status
