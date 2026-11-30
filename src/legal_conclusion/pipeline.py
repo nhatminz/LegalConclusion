@@ -4,6 +4,8 @@ import asyncio
 import logging
 from collections import Counter
 
+from tqdm import tqdm
+
 from .api import APIClient, GENERATOR, JUDGE, TechnicalError
 from .config import Config
 from .journal import RunJournal
@@ -104,9 +106,10 @@ async def _process_pending(config, pending, journal, skipped, generator_transpor
     judge = APIClient(config, JUDGE, judge_transport)
     rejections = Counter()
     stop_reason = None
+    failed = 0
 
     async def process(item):
-        nonlocal stop_reason
+        nonlocal stop_reason, failed
         if stop_reason is not None:
             return
         line, sample = item
@@ -115,6 +118,7 @@ async def _process_pending(config, pending, journal, skipped, generator_transpor
             result = await build_sample(sample, line, generator, judge, journal)
         except TechnicalError as exc:
             journal.save_error(doc_name, line, exc)
+            failed += 1
             log.error("Sample failed doc_name=%s error=%s", doc_name, exc)
             call = exc.calls[-1]
             if call.get("status_code") == 400 and stop_reason is None:
@@ -126,18 +130,22 @@ async def _process_pending(config, pending, journal, skipped, generator_transpor
                 ):
                     stop_reason = f"Stopped scheduling new samples after {REPEATED_HTTP_400_LIMIT} identical errors: {exc}"
                     log.error("%s", stop_reason)
-            return
-        journal.save_completed(result, line)
-        if not result["approved"]:
-            log.warning("Finalized with quality warning doc_name=%s selected_round=%d", doc_name, result["selected_round"])
-        log.info("Sample completed doc_name=%s completed=%d/%d", doc_name, len(journal.records), len(journal.samples))
+        else:
+            journal.save_completed(result, line)
+            if not result["approved"]:
+                log.warning("Finalized with quality warning doc_name=%s selected_round=%d", doc_name, result["selected_round"])
+            log.info("Sample completed doc_name=%s completed=%d/%d", doc_name, len(journal.records), len(journal.samples))
+        progress.set_postfix(completed=len(journal.records), failed=failed, refresh=False)
+        progress.update()
 
     try:
-        for start in range(0, len(pending), config.batch_size):
-            await bounded_map(pending[start:start + config.batch_size], config.concurrency, process)
-            if stop_reason is not None:
-                break
-            journal.summary(config, status="running", skipped=skipped)
+        with tqdm(total=len(journal.samples), initial=skipped, desc="Generating rubrics", unit="sample",
+                  dynamic_ncols=True, disable=None, postfix={"completed": skipped, "failed": 0}) as progress:
+            for start in range(0, len(pending), config.batch_size):
+                await bounded_map(pending[start:start + config.batch_size], config.concurrency, process)
+                if stop_reason is not None:
+                    break
+                journal.summary(config, status="running", skipped=skipped)
         return stop_reason
     finally:
         await asyncio.gather(generator.close(), judge.close())

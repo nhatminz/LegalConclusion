@@ -46,6 +46,8 @@ RUN_ID=smoke10 LIMIT=10 CONCURRENCY=10 bash scripts/generate_rubrics.sh
 
 Pipeline kiểm tra đủ 570 records đầu vào rồi chọn 10 records đầu tiên. File thử mặc định nằm tại `$PROJECT_ROOT/input/final/final_rule_conclusion_smoke10.jsonl`.
 
+Trong terminal tương tác, `tqdm` cập nhật sau khi mỗi sample hoàn tất hoặc thất bại vì lỗi kỹ thuật. `completed` gồm cả mẫu đã có trong checkpoint khi resume. `failed` đếm số mẫu thất bại trong lượt hiện tại.
+
 ## 3. Chạy đủ 570 samples
 
 ```bash
