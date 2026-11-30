@@ -34,7 +34,9 @@ Có thể mở [prepare_conclusion_dataset.ipynb](prepare_conclusion_dataset.ipy
 
 Đầu ra là `$PROJECT_ROOT/input/temp_570_conclusion.jsonl`. Notebook ưu tiên facts khớp chính xác, sau đó dùng Unicode NFC và chuẩn hóa khoảng trắng. Khi facts bị trùng, notebook có thể dùng `input.application` và `expected_answer` của hai nguồn để phân biệt các cặp có đủ căn cứ. Báo cáo ghi số dòng và ứng viên của các trường hợp còn mơ hồ, nhóm dữ liệu trùng, các mẫu loại, phân bố category và các mẫu đổi issues hoặc rules. Nếu mapping chưa đạt, xem báo cáo trước khi xuất dataset. Giá trị `citation_str: null` được giữ nguyên khi nguồn Rule Application dẫn cả văn bản.
 
-Có thể đặt `CONCLUSION_SOURCE_JSONL`, `APPLICATION_SOURCE_JSONL`, `PREPARED_OUTPUT_JSONL`, `EXPECTED_CONCLUSION_COUNT` và `EXPECTED_APPLICATION_COUNT` để chạy với nguồn khác hoặc fixture.
+Notebook dùng toàn bộ file Conclusion làm nguồn đối chiếu và ghi số dòng thực tế trong báo cáo. Mặc định, chỉ xuất khi ghép được đúng 570 bản án từ 570 dòng Rule Application. Đặt `EXPECTED_CONCLUSION_COUNT` nếu cần kiểm tra thêm số dòng của một phiên bản nguồn Conclusion cụ thể.
+
+Có thể đặt `CONCLUSION_SOURCE_JSONL`, `APPLICATION_SOURCE_JSONL`, `PREPARED_OUTPUT_JSONL` và `EXPECTED_APPLICATION_COUNT` để chạy với nguồn khác hoặc fixture.
 
 ## 2. Chạy thử 10 samples
 

@@ -41,7 +41,7 @@ def _duplicates(groups) -> list[list[int]]:
 
 
 def map_datasets(conclusions: list[dict], applications: list[dict], *,
-                 expected_conclusions: int = 600, expected_applications: int = 570) -> tuple[list[dict], dict]:
+                 expected_conclusions: int | None = None, expected_applications: int = 570) -> tuple[list[dict], dict]:
     conclusion_facts = _facts(conclusions, "Conclusion")
     application_facts = _facts(applications, "Rule Application")
     normalized_conclusions = list(map(normalize, conclusion_facts))
@@ -144,8 +144,10 @@ def map_datasets(conclusions: list[dict], applications: list[dict], *,
         "duplicate_application_doc_names": len(duplicate_app_names),
     }
     troubles = []
-    if len(conclusions) != expected_conclusions or len(applications) != expected_applications:
-        troubles.append(f"Expected {expected_conclusions} Conclusion and {expected_applications} Rule Application rows")
+    if expected_conclusions is not None and len(conclusions) != expected_conclusions:
+        troubles.append(f"Expected {expected_conclusions} Conclusion rows, found {len(conclusions)}")
+    if len(applications) != expected_applications:
+        troubles.append(f"Expected {expected_applications} Rule Application rows, found {len(applications)}")
     if unresolved:
         troubles.append("Some Rule Application rows could not be mapped one-to-one")
     if errors:
@@ -167,7 +169,7 @@ def map_datasets(conclusions: list[dict], applications: list[dict], *,
 
 
 def prepare_dataset(conclusion_path: Path, application_path: Path, *,
-                    expected_conclusions: int = 600, expected_applications: int = 570):
+                    expected_conclusions: int | None = None, expected_applications: int = 570):
     return map_datasets(read_jsonl(conclusion_path), read_jsonl(application_path),
                         expected_conclusions=expected_conclusions, expected_applications=expected_applications)
 

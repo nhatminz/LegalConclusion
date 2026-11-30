@@ -127,8 +127,31 @@ def test_count_mismatch_and_no_source_overwrite(tmp_path):
     atomic_jsonl(source, [conclusion("facts")])
     rows, report = map_datasets([conclusion("facts")], [application("facts")])
     assert not report["ok"]
+    assert "Expected 570 Rule Application rows, found 1" in report["problems"]
     assert report["counts"]["matched"] == 1
+    _, report = map_datasets([conclusion("facts")], [application("facts")],
+                            expected_conclusions=600, expected_applications=1)
+    assert report["problems"] == ["Expected 600 Conclusion rows, found 1"]
     rows, report = map_datasets([conclusion("facts")], [application("facts")],
                                 expected_conclusions=1, expected_applications=1)
     with pytest.raises(ValueError, match="distinct"):
         save_prepared(rows, report, source, source_paths=(source,))
+
+
+def test_larger_conclusion_source_exports_570_matches_by_default(tmp_path):
+    originals = [conclusion(f"Dữ kiện {index}") for index in range(1207)]
+    originals[370]["input"]["facts_clean"] = originals[369]["input"]["facts_clean"]
+    revised = [application(f"Dữ kiện {index}", f"doc-{index}") for index in range(1206, 636, -1)]
+    revised[0]["input"]["facts_clean"] = "Dữ kiện\n1206"
+    original_path, application_path, output = [tmp_path / f"{name}.jsonl" for name in ("original", "application", "out")]
+    atomic_jsonl(original_path, originals)
+    atomic_jsonl(application_path, revised)
+
+    records, report = prepare_dataset(original_path, application_path)
+    assert report["ok"]
+    assert report["counts"]["source_conclusion"] == 1207
+    assert report["counts"]["excluded_conclusion"] == 637
+    assert report["matched_by_method"] == {"normalized": 1, "exact": 569}
+    assert report["duplicate_fact_groups_by_line"]["conclusion_exact"] == [[370, 371]]
+    save_prepared(records, report, output, source_paths=(original_path, application_path))
+    assert [record["doc_name"] for record in read_jsonl(output)] == [record["doc_name"] for record in revised]
