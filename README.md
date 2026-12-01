@@ -135,6 +135,79 @@ Với mỗi role, pipeline ưu tiên effort riêng, rồi thinking mode riêng, 
 | `API_TIMEOUT_SECONDS`, `API_MAX_RETRIES`, `JSON_RETRIES`, `RETRY_BACKOFF_SECONDS` | `1800`, `3`, `2`, `2` |
 | `PYTHON_BIN` | `python3` |
 
+## Đánh giá model Rule Conclusion trên B200
+
+Pipeline đánh giá đọc rubric đã chỉnh tay từ `$PROJECT_ROOT/input/final/final_570_rule_conclusion_revised.jsonl`. Model nhận toàn bộ facts, issues, rules và application. Judge nhận thêm gold, rubric và nguyên văn bài làm. Các artifact của evaluation nằm trong `$PROJECT_ROOT/outputs/evaluation/<RUN_ID>/` theo mặc định.
+
+### Kiểm tra dataset và chạy thử
+
+Vào checkout trên B200 và dùng môi trường Python đã cài dự án. Endpoint mặc định của model được đánh giá là `http://127.0.0.1:8001/v1` với model `Qwen/Qwen3-4B`. Đặt lại URL và model nếu server của bạn dùng giá trị khác.
+
+```bash
+cd /workspace/storage-shared/nlp/users/minhpn19/LegalConclusion
+source .venv/bin/activate
+python -m pip install -e .
+
+MODE=validate-only RUN_ID=eval_validate_570 bash scripts/evaluate_conclusion.sh
+```
+
+`validate-only` kiểm tra toàn bộ dataset và cấu hình, rồi ghi báo cáo với số lệnh gọi API bằng không. Với `full`, `LIMIT` chọn số dòng đầu file và pipeline vẫn kiểm tra toàn bộ dataset đầu vào.
+
+```bash
+MODE=full RUN_ID=eval_smoke10 LIMIT=10 BATCH_SIZE=10 \
+  GENERATOR_CONCURRENCY=5 JUDGE_CONCURRENCY=5 bash scripts/evaluate_conclusion.sh
+
+MODE=full RUN_ID=eval_qwen3_570 LIMIT=all bash scripts/evaluate_conclusion.sh
+```
+
+### Đổi model được đánh giá
+
+Sửa các biến ở đầu [scripts/evaluate_conclusion.sh](scripts/evaluate_conclusion.sh) hoặc truyền chúng từ terminal. Ví dụ sau giả định model Llama đã được phục vụ tại cổng 8002.
+
+```bash
+MODE=full RUN_ID=eval_llama_smoke10 LIMIT=10 \
+  GENERATOR_BASE_URL=http://127.0.0.1:8002/v1 \
+  GENERATOR_MODEL=meta-llama/Llama-3.1-8B-Instruct \
+  GENERATOR_THINKING_MODE=default \
+  bash scripts/evaluate_conclusion.sh
+```
+
+Model được đánh giá mặc định dùng `default`, tức là dùng cấu hình thinking của endpoint. Đặt `qwen3_on` hoặc `qwen3_off` với Qwen3 để gửi `enable_thinking`. Với DeepSeek V4, `deepseek_vllm_max` gửi effort `100`. Các mức `low`, `high`, `xhigh`, `max` tương ứng `25`, `50`, `75`, `100`. Nếu đặt `*_REASONING_EFFORT` rõ ràng cùng chế độ DeepSeek đang bật thinking, giá trị effort được ưu tiên. Cấu hình effort cùng với `default`, `off` hoặc chế độ của họ model khác được báo lỗi. Khi để trống cả hai biến của Judge, model DeepSeek mặc định dùng effort `100`.
+
+`BATCH_SIZE` định kích thước mỗi đợt. `GENERATOR_CONCURRENCY` và `JUDGE_CONCURRENCY` đặt số request song song cho hai bước. Hai thanh `tqdm` hiển thị trạng thái theo tổng số mẫu được chọn. Resume bắt đầu từ checkpoint đã có. Trong `judge-only`, thanh Generation hiển thị số bài làm được nhập. Chi tiết từng cuộc gọi và lần retry nằm trong `run.log`.
+
+### Chấm bài làm đã lưu và resume
+
+Chấm lại `generations.jsonl` từ một lượt evaluation bằng `RUN_ID` mới. Pipeline đối chiếu hash bài làm, dữ liệu và ID từng mẫu. Nếu nguồn chỉ có một phần bài làm, `summary.json` liệt kê các mẫu còn thiếu dưới `missing_generation_doc_names`.
+
+```bash
+MODE=judge-only RUN_ID=eval_qwen3_rejudge LIMIT=all \
+  GENERATION_JSONL="$PWD/outputs/evaluation/eval_qwen3_570/generations.jsonl" \
+  bash scripts/evaluate_conclusion.sh
+```
+
+Để tiếp tục lượt đã dừng, dùng cùng `RUN_ID`, `MODE`, `LIMIT`, dataset và cấu hình request. Có thể thay đổi batch, concurrency, timeout, retry và API key. Với `judge-only`, giữ cùng file nguồn và nội dung của file. Nếu bước Judge lỗi sau khi bài đã lưu, resume đọc lại bài từ checkpoint và gọi lại Judge.
+
+```bash
+MODE=full RESUME=1 RUN_ID=eval_qwen3_570 LIMIT=all bash scripts/evaluate_conclusion.sh
+
+MODE=judge-only RESUME=1 RUN_ID=eval_qwen3_rejudge LIMIT=all \
+  GENERATION_JSONL="$PWD/outputs/evaluation/eval_qwen3_570/generations.jsonl" \
+  bash scripts/evaluate_conclusion.sh
+```
+
+### Đọc kết quả
+
+| Artifact | Nội dung |
+| --- | --- |
+| `config.json` | Cấu hình, tham số thinking thực tế và checksum của dữ liệu, prompt, schema và code |
+| `generations.jsonl` | Bài làm nguyên văn, model, hash nhận dạng và metadata gọi API |
+| `evaluations.jsonl` | Điểm, trích dẫn, giải thích từng criterion, kết quả Judge nguyên văn và điểm mẫu |
+| `summary.json` | Counts, Conclusion Score tổng thể và theo category, cùng các mẫu chưa có điểm |
+| `errors.jsonl`, `run.log` | Lỗi, lần retry và kết quả xử lý |
+
+Conclusion Score là trung bình điểm của các mẫu. Điểm mỗi mẫu bằng tổng điểm các criterion chia cho hai lần số criterion. Nếu một criterion có điểm `null` kèm lỗi tham chiếu, toàn mẫu vào `needs_review` và giữ đầy đủ điểm của các criterion còn lại. Khi `complete_score=false`, điểm báo cáo chỉ là trung bình tạm thời trên `score_denominator` mẫu đã chấm được. Chỉ báo cáo kết quả đủ 570 mẫu khi cả `selected` và `scored` đều là 570. Khi so sánh model, kiểm tra `scored_set_sha256` để xác nhận hai lượt dùng cùng tập mẫu đã chấm. Exit code `0` biểu thị validate thành công hoặc toàn bộ mẫu được chọn có điểm.
+
 ## Test trên máy phát triển
 
 ```bash
