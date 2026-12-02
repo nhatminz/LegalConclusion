@@ -40,7 +40,7 @@ class EvaluationClient:
     async def __aexit__(self, *_):
         await self.http.aclose()
 
-    def _body(self, payload: dict, repair: str | None) -> dict:
+    def _body(self, payload: dict | str, repair: str | None) -> dict:
         judge = self.endpoint.response_format is not None
         system = prompt_text("judge" if judge else "model")
         if judge:
@@ -52,7 +52,9 @@ class EvaluationClient:
             **self.endpoint.thinking,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False, allow_nan=False)},
+                {"role": "user", "content": payload if isinstance(payload, str) else json.dumps(
+                    payload, ensure_ascii=False, allow_nan=False,
+                )},
             ],
         }
         if judge:
@@ -127,7 +129,7 @@ class EvaluationClient:
             await self._backoff(attempt, retry_after)
         raise AssertionError("Unreachable API retry state")
 
-    async def request(self, doc_name: str, payload: dict, *, parse=None) -> tuple[str, list[dict] | None, list[dict]]:
+    async def request(self, doc_name: str, payload: dict | str, *, parse=None) -> tuple[str, list[dict] | None, list[dict]]:
         calls = []
         repair = None
         attempts = self.config.judge_json_retries + 1 if parse is not None else 1

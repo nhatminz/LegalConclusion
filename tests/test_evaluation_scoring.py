@@ -67,7 +67,7 @@ def test_default_endpoints_and_explicit_thinking_controls():
     default = EvaluationConfig.from_env({})
     assert default.input_path.name == "final_570_rule_conclusion_revised.jsonl"
     assert default.output_dir.name == "evaluation" and default.output_dir.parent.name == "outputs"
-    assert default.limit is None and default.expected_count == 570
+    assert default.limit is None
     assert default.generator.thinking == {} and default.generator.response_format is None
     assert default.generator.concurrency == default.judge.concurrency == default.batch_size == 100
     assert default.judge.thinking == {"chat_template_kwargs": {"thinking": True, "reasoning_effort": 100}}

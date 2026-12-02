@@ -16,12 +16,12 @@ from legal_conclusion.config import (
 EVALUATION_DATASET = "input/final/final_570_rule_conclusion_revised.jsonl"
 
 
-def _integer(env, key: str, default: int, *, minimum: int = 1) -> int:
+def _integer(env, key: str, default: int | None = None, *, minimum: int = 1) -> int:
     try:
-        value = int(env.get(key, str(default)))
+        value = int(env.get(key, default))
         if value >= minimum:
             return value
-    except ValueError:
+    except (TypeError, ValueError):
         pass
     raise ValueError(f"{key} must be an integer >= {minimum}")
 
@@ -103,7 +103,6 @@ class EvaluationConfig:
     mode: str
     resume: bool
     limit: int | None
-    expected_count: int
     batch_size: int
     generator: Endpoint
     judge: Endpoint
@@ -134,10 +133,7 @@ class EvaluationConfig:
             run_id = f"{stamp}-{uuid4().hex[:8]}"
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", run_id):
             raise ValueError("RUN_ID must start with a letter or digit and use letters, digits, _, . or -")
-        expected_count = _integer(env, "EXPECTED_COUNT", 570)
-        limit = None if env.get("LIMIT", "all") == "all" else _integer(env, "LIMIT", expected_count)
-        if limit is not None and limit > expected_count:
-            raise ValueError("LIMIT must be all or <= EXPECTED_COUNT")
+        limit = None if env.get("LIMIT", "all") == "all" else _integer(env, "LIMIT")
         origin = env.get("GENERATION_JSONL") if mode == "judge-only" else None
         if mode == "judge-only" and not origin:
             raise ValueError("MODE=judge-only requires GENERATION_JSONL")
@@ -145,7 +141,7 @@ class EvaluationConfig:
             input_path=Path(env.get("INPUT_JSONL") or root / EVALUATION_DATASET).resolve(),
             output_dir=Path(env.get("OUTPUT_DIR") or root / "outputs/evaluation").resolve(),
             generation_path=Path(origin).resolve() if origin else None,
-            run_id=run_id, mode=mode, resume=resume == "1", limit=limit, expected_count=expected_count,
+            run_id=run_id, mode=mode, resume=resume == "1", limit=limit,
             batch_size=_integer(env, "BATCH_SIZE", 100),
             generator=Endpoint.from_env(env, "GENERATOR"), judge=Endpoint.from_env(env, "JUDGE"),
             api_timeout=_float(env, "API_TIMEOUT_SECONDS", 1800, positive=True),

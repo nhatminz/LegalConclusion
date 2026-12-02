@@ -21,13 +21,13 @@ from .scoring import judge_schema, parse_scores, score_components
 log = logging.getLogger(__name__)
 
 
-def _snapshot(config: EvaluationConfig, digest: str, source_digest: str | None) -> dict:
+def _snapshot(config: EvaluationConfig, digest: str, input_count: int, source_digest: str | None) -> dict:
     root = Path(__file__).parent
     code = {p.relative_to(root).as_posix(): file_hash(p) for p in root.rglob("*.py")}
     return {
         "identity": {
             "run_id": config.run_id, "mode": config.mode, "input_jsonl": str(config.input_path), "input_sha256": digest,
-            "limit": config.limit, "expected_count": config.expected_count,
+            "limit": config.limit, "input_count": input_count,
             "generator": config.generator.request_settings() if config.mode != "judge-only" else None,
             "judge": config.judge.request_settings(),
             "generation_jsonl": str(config.generation_path) if config.generation_path is not None else None,
@@ -66,7 +66,7 @@ def _run_log(path: Path):
 
 
 async def run(config: EvaluationConfig, *, generator_transport=None, judge_transport=None) -> dict:
-    all_samples, digest = read_dataset(config.input_path, config.expected_count)
+    all_samples, digest = read_dataset(config.input_path)
     selected = {name: all_samples[name] for name in list(all_samples)[:config.limit]}
     source, source_digest = {}, None
     if config.generation_path is not None:
@@ -74,7 +74,7 @@ async def run(config: EvaluationConfig, *, generator_transport=None, judge_trans
             raise ValueError("GENERATION_JSONL must be a separate source file outside this run directory")
         rows, source_digest = read_hashed_jsonl(config.generation_path)
         source = check_generations(rows, all_samples)
-    snapshot = _snapshot(config, digest, source_digest)
+    snapshot = _snapshot(config, digest, len(all_samples), source_digest)
     path = config.run_dir
     if config.resume:
         if not path.is_dir() or path.is_symlink():
@@ -87,8 +87,8 @@ async def run(config: EvaluationConfig, *, generator_transport=None, judge_trans
     with file_lock(path / ".run.lock"):
         journal = RunJournal(config, selected, snapshot, source)
         with _run_log(path / "run.log"):
-            log.info("Start run_id=%s mode=%s selected=%d generator=%s judge=%s", config.run_id, config.mode,
-                     len(selected), snapshot["identity"]["generator"], snapshot["identity"]["judge"])
+            log.info("Start run_id=%s mode=%s input=%d selected=%d generator=%s judge=%s", config.run_id, config.mode,
+                     len(all_samples), len(selected), snapshot["identity"]["generator"], snapshot["identity"]["judge"])
             log.info("Runtime: %s", snapshot["runtime"])
             try:
                 if config.mode == "validate-only":

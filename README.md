@@ -137,7 +137,7 @@ Với mỗi role, pipeline ưu tiên effort riêng, rồi thinking mode riêng, 
 
 ## Đánh giá model Rule Conclusion trên B200
 
-Pipeline đánh giá đọc rubric đã chỉnh tay từ `$PROJECT_ROOT/input/final/final_570_rule_conclusion_revised.jsonl`. Model nhận toàn bộ facts, issues, rules và application. Judge nhận thêm gold, rubric và nguyên văn bài làm. Các artifact của evaluation nằm trong `$PROJECT_ROOT/outputs/evaluation/<RUN_ID>/` theo mặc định.
+Pipeline đánh giá đọc rubric đã chỉnh tay từ `$PROJECT_ROOT/input/final/final_570_rule_conclusion_revised.jsonl` theo mặc định. Dùng `INPUT_JSONL` để chọn phiên bản benchmark khác. Model nhận toàn bộ facts, issues, rules và application. Trường `input` có thể là object JSON, chuỗi chứa object JSON, hoặc văn bản đầu vào đã trình bày sẵn. Với văn bản, đặt gold và rubric ở các trường riêng của record. Judge nhận thêm gold, rubric và nguyên văn bài làm. Các artifact nằm trong `$PROJECT_ROOT/outputs/evaluation/<RUN_ID>/` theo mặc định.
 
 ### Kiểm tra dataset và chạy thử
 
@@ -148,16 +148,16 @@ cd /workspace/storage-shared/nlp/users/minhpn19/LegalConclusion
 source .venv/bin/activate
 python -m pip install -e .
 
-MODE=validate-only RUN_ID=eval_validate_570 bash scripts/evaluate_conclusion.sh
+MODE=validate-only RUN_ID=eval_validate bash scripts/evaluate_conclusion.sh
 ```
 
-`validate-only` kiểm tra toàn bộ dataset và cấu hình, rồi ghi báo cáo với số lệnh gọi API bằng không. Với `full`, `LIMIT` chọn số dòng đầu file và pipeline vẫn kiểm tra toàn bộ dataset đầu vào.
+`validate-only` kiểm tra toàn bộ dataset và cấu hình, rồi ghi báo cáo với số lệnh gọi API bằng không. `counts.input` là số mẫu thực tế trong file. `LIMIT=all` chọn toàn bộ file. `LIMIT=N` chọn tối đa N mẫu đầu tiên và pipeline vẫn kiểm tra toàn bộ dataset đầu vào.
 
 ```bash
 MODE=full RUN_ID=eval_smoke10 LIMIT=10 BATCH_SIZE=10 \
   GENERATOR_CONCURRENCY=5 JUDGE_CONCURRENCY=5 bash scripts/evaluate_conclusion.sh
 
-MODE=full RUN_ID=eval_qwen3_570 LIMIT=all bash scripts/evaluate_conclusion.sh
+MODE=full RUN_ID=eval_qwen3_full LIMIT=all bash scripts/evaluate_conclusion.sh
 ```
 
 ### Đổi model được đánh giá
@@ -182,17 +182,17 @@ Chấm lại `generations.jsonl` từ một lượt evaluation bằng `RUN_ID` m
 
 ```bash
 MODE=judge-only RUN_ID=eval_qwen3_rejudge LIMIT=all \
-  GENERATION_JSONL="$PWD/outputs/evaluation/eval_qwen3_570/generations.jsonl" \
+  GENERATION_JSONL="$PWD/outputs/evaluation/eval_qwen3_full/generations.jsonl" \
   bash scripts/evaluate_conclusion.sh
 ```
 
 Để tiếp tục lượt đã dừng, dùng cùng `RUN_ID`, `MODE`, `LIMIT`, dataset và cấu hình request. Có thể thay đổi batch, concurrency, timeout, retry và API key. Với `judge-only`, giữ cùng file nguồn và nội dung của file. Nếu bước Judge lỗi sau khi bài đã lưu, resume đọc lại bài từ checkpoint và gọi lại Judge.
 
 ```bash
-MODE=full RESUME=1 RUN_ID=eval_qwen3_570 LIMIT=all bash scripts/evaluate_conclusion.sh
+MODE=full RESUME=1 RUN_ID=eval_qwen3_full LIMIT=all bash scripts/evaluate_conclusion.sh
 
 MODE=judge-only RESUME=1 RUN_ID=eval_qwen3_rejudge LIMIT=all \
-  GENERATION_JSONL="$PWD/outputs/evaluation/eval_qwen3_570/generations.jsonl" \
+  GENERATION_JSONL="$PWD/outputs/evaluation/eval_qwen3_full/generations.jsonl" \
   bash scripts/evaluate_conclusion.sh
 ```
 
@@ -206,7 +206,7 @@ MODE=judge-only RESUME=1 RUN_ID=eval_qwen3_rejudge LIMIT=all \
 | `summary.json` | Counts, Conclusion Score tổng thể và theo category, cùng các mẫu chưa có điểm |
 | `errors.jsonl`, `run.log` | Lỗi, lần retry và kết quả xử lý |
 
-Conclusion Score là trung bình điểm của các mẫu. Điểm mỗi mẫu bằng tổng điểm các criterion chia cho hai lần số criterion. Nếu một criterion có điểm `null` kèm lỗi tham chiếu, toàn mẫu vào `needs_review` và giữ đầy đủ điểm của các criterion còn lại. Khi `complete_score=false`, điểm báo cáo chỉ là trung bình tạm thời trên `score_denominator` mẫu đã chấm được. Chỉ báo cáo kết quả đủ 570 mẫu khi cả `selected` và `scored` đều là 570. Khi so sánh model, kiểm tra `scored_set_sha256` để xác nhận hai lượt dùng cùng tập mẫu đã chấm. Exit code `0` biểu thị validate thành công hoặc toàn bộ mẫu được chọn có điểm.
+Conclusion Score là trung bình điểm của các mẫu. Điểm mỗi mẫu bằng tổng điểm các criterion chia cho hai lần số criterion. Nếu một criterion có điểm `null` kèm lỗi tham chiếu, toàn mẫu vào `needs_review` và giữ đầy đủ điểm của các criterion còn lại. Khi `complete_score=false`, điểm báo cáo chỉ là trung bình tạm thời trên `score_denominator` mẫu đã chấm được. Kết quả toàn bộ benchmark có `counts.selected = counts.scored = counts.input`. Khi so sánh model, kiểm tra `scored_set_sha256` để xác nhận hai lượt dùng cùng tập mẫu đã chấm. Exit code `0` biểu thị validate thành công hoặc toàn bộ mẫu được chọn có điểm.
 
 ## Test trên máy phát triển
 

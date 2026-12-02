@@ -3,10 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
-from legal_conclusion.schema import require_text, validate
-from legal_conclusion.storage import read_hashed_jsonl
+from jsonschema import Draft202012Validator
+
+from legal_conclusion.schema import require_text, schema, validate
+from legal_conclusion.storage import read_hashed_jsonl, strict_json
 
 RULE_FIELDS = ("law_str", "citation_str", "context_text")
 
@@ -19,7 +22,7 @@ def canonical_hash(value) -> str:
 @dataclass(frozen=True)
 class Sample:
     identity: dict
-    model_input: dict
+    model_input: dict | str
     expected_answer: str
     criteria: list[dict]
 
@@ -32,24 +35,51 @@ class Sample:
                 "rubrics": {"criteria": self.criteria}, "model_answer": model_answer}
 
 
-def read_dataset(path: Path, expected_count: int) -> tuple[dict[str, Sample], str]:
+@lru_cache
+def _text_input_validator() -> Draft202012Validator:
+    definition = schema("final_dataset")
+    return Draft202012Validator({
+        **definition, "properties": {**definition["properties"], "input": {"type": "string", "minLength": 1}},
+    })
+
+
+def _model_input(row: dict) -> dict | str:
+    original = row.get("input")
+    if isinstance(original, str):
+        require_text(original, "input")
+        stripped = original.lstrip()
+        if not stripped.startswith("{"):
+            error = next(_text_input_validator().iter_errors(row), None)
+            if error is not None:
+                raise ValueError(f"evaluation dataset at {error.json_path}: failed {error.validator} validation")
+            return original
+        try:
+            original = strict_json(stripped)
+        except ValueError as exc:
+            raise ValueError(f"input contains an invalid JSON object: {exc}") from None
+    if not isinstance(original, dict):
+        raise ValueError(f"input must be a JSON object or non-blank text, got {type(original).__name__}")
+
+    validate("final_dataset", {**row, "input": original})
+    return {
+        "facts_clean": require_text(original["facts_clean"], "input.facts_clean"),
+        "issues": original["issues"],
+        "rules": [{key: rule[key] for key in RULE_FIELDS} for rule in original["rules"]],
+        "application": original["application"],
+    }
+
+
+def read_dataset(path: Path) -> tuple[dict[str, Sample], str]:
     rows, digest = read_hashed_jsonl(path)
-    if len(rows) != expected_count:
-        raise ValueError(f"EXPECTED_COUNT={expected_count}, found {len(rows)} dataset records")
+    if not rows:
+        raise ValueError(f"{path}: dataset is empty")
     samples = {}
     for line, row in enumerate(rows, 1):
         try:
-            validate("final_dataset", row)
+            model_input = _model_input(row)
             name = require_text(row["doc_name"], "doc_name")
             if name in samples:
                 raise ValueError(f"duplicate doc_name {name!r}")
-            original = row["input"]
-            model_input = {
-                "facts_clean": require_text(original["facts_clean"], "input.facts_clean"),
-                "issues": original["issues"],
-                "rules": [{key: rule[key] for key in RULE_FIELDS} for rule in original["rules"]],
-                "application": original["application"],
-            }
             criteria = row["rubrics"]["criteria"]
             if len({criterion["criterion_id"] for criterion in criteria}) != len(criteria):
                 raise ValueError("duplicate rubric criterion_id")

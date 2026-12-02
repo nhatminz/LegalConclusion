@@ -42,7 +42,7 @@ def eval_run(tmp_path):
         source = tmp_path / "data.jsonl"
         atomic_jsonl(source, dataset)
         env = {
-            "PROJECT_ROOT": str(tmp_path), "INPUT_JSONL": str(source), "EXPECTED_COUNT": str(len(dataset)), "RUN_ID": "unit",
+            "PROJECT_ROOT": str(tmp_path), "INPUT_JSONL": str(source), "RUN_ID": "unit",
             "API_MAX_RETRIES": "0", "JUDGE_JSON_RETRIES": "0", "RETRY_BACKOFF_SECONDS": "0", **overrides,
         }
         return EvaluationConfig.from_env(env), dataset
@@ -65,8 +65,11 @@ def gen_ok(_request):
     return completion("Có nghĩa vụ.")
 
 
-def test_full_input_without_leak_and_independent_judge_max(eval_run):
-    config, [sample] = eval_run(GENERATOR_API_KEY="mock-gen-secret", JUDGE_API_KEY="mock-judge-secret")
+@pytest.mark.parametrize("serialized", [False, True])
+def test_full_input_without_leak_and_independent_judge_max(eval_run, serialized):
+    sample = dataset_record(0)
+    row = {**sample, "input": json.dumps(sample["input"], ensure_ascii=False)} if serialized else sample
+    config, _ = eval_run([row], GENERATOR_API_KEY="mock-gen-secret", JUDGE_API_KEY="mock-judge-secret")
     original = config.input_path.read_bytes()
     verbatim = "  Có nghĩa vụ.\nĐây là phần cuối.  \n"
     rule_keys = ("law_str", "citation_str", "context_text")
@@ -109,6 +112,37 @@ def test_full_input_without_leak_and_independent_judge_max(eval_run):
     snapshot = (config.run_dir / "config.json").read_text()
     assert "mock-gen-secret" not in snapshot and "mock-judge-secret" not in snapshot
     assert (config.run_dir / "run.log").exists() and config.input_path.read_bytes() == original
+
+
+def test_rendered_input_is_sent_verbatim_and_reference_is_judge_only(eval_run):
+    text = "  [FACTS]\nTình tiết.\n\n[ISSUES]\nNghĩa vụ?\n[RULES]\nĐiều 1.\n[APPLICATION]\nCó căn cứ.\n"
+    config, [sample] = eval_run([{**dataset_record(0), "input": text}])
+    source = config.input_path.read_bytes()
+
+    def generator(request):
+        body = json.loads(request.content)
+        assert body["messages"][1]["content"] == text
+        assert "PRIVATE_GOLD" not in str(body["messages"])
+        return gen_ok(request)
+
+    def judge(request):
+        _, payload = unpack(request)
+        assert payload["input"] == text and payload["expected_answer"] == sample["expected_answer"]
+        assert payload["rubrics"] == sample["rubrics"]
+        return judge_ok(request)
+
+    assert execute(config, generator, judge)["complete_score"]
+    assert config.input_path.read_bytes() == source
+
+
+@pytest.mark.parametrize(("input_value", "message"), [
+    (None, "got NoneType"), ([], "got list"), (" \n", "input: expected a non-blank string"),
+    ('{"facts_clean":', "input contains an invalid JSON object"),
+])
+def test_invalid_input_reports_the_file_and_line(eval_run, input_value, message):
+    config, _ = eval_run([dataset_record(0), {**dataset_record(1), "input": input_value}], MODE="validate-only")
+    with pytest.raises(ValueError, match=rf"data\.jsonl:2: .*{message}"):
+        execute(config, no_api, no_api)
 
 
 def test_macro_average_category_and_reference_problem(eval_run):
@@ -289,6 +323,24 @@ def test_validate_only_no_calls_and_validates_records_beyond_limit(eval_run):
     atomic_jsonl(config.input_path, records)
     with pytest.raises(ValueError, match="duplicate rubric criterion_id"):
         execute(replace(config, run_id="invalid"), no_api, no_api)
+
+
+@pytest.mark.parametrize(("count", "limit"), [(544, "all"), (573, "1000")])
+def test_count_is_derived_from_file_and_limit_caps_selection(eval_run, count, limit):
+    sample = {**dataset_record(0), "input": "Tình tiết, luật và lập luận áp dụng."}
+    records = [{**sample, "doc_name": f"CASE-{i}"} for i in range(count)]
+    config, _ = eval_run(records, MODE="validate-only", LIMIT=limit, EXPECTED_COUNT="stale")
+    summary = execute(config, no_api, no_api)
+    assert summary["counts"]["input"] == summary["counts"]["selected"] == count
+    assert summary["api_calls_by_stage"] == {"generation": 0, "evaluation": 0}
+    snapshot = strict_json((config.run_dir / "config.json").read_text("utf-8"))
+    assert snapshot["identity"]["input_count"] == count
+
+
+def test_empty_dataset_is_reported_in_validate_only(eval_run):
+    config, _ = eval_run([], MODE="validate-only")
+    with pytest.raises(ValueError, match="dataset is empty"):
+        execute(config, no_api, no_api)
 
 
 def test_resume_rejects_modified_evaluation_and_dataset(eval_run):

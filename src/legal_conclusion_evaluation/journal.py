@@ -20,6 +20,7 @@ class RunJournal:
         self.path = config.run_dir
         self.samples = samples
         self.config = config
+        self.input_count = snapshot["identity"]["input_count"]
         self.source = source
         self._check_paths(config.input_path, config.generation_path)
 
@@ -135,7 +136,7 @@ class RunJournal:
 
         result = {
             "run_id": self.config.run_id, "mode": self.config.mode, "status": status, "updated_at": now(),
-            "counts": {"input": self.config.expected_count, **counts}, **metrics, "by_category": by_category,
+            "counts": {"input": self.input_count, **counts}, **metrics, "by_category": by_category,
             "api_calls_by_stage": {stage: api_calls[stage] for stage in ("generation", "evaluation")},
             "evaluated_model": (next(iter(self.source.values()))["model"] if self.source else None)
                 if self.config.mode == "judge-only" else self.config.generator.model,

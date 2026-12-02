@@ -29,8 +29,7 @@ export JUDGE_CONCURRENCY="${JUDGE_CONCURRENCY:-100}"
 export RUN_ID="${RUN_ID:-}"
 export MODE="${MODE:-full}"  # full, judge-only, validate-only
 export RESUME="${RESUME:-0}"
-export LIMIT="${LIMIT:-all}"
-export EXPECTED_COUNT="${EXPECTED_COUNT:-570}"
+export LIMIT="${LIMIT:-all}"  # all reads the current dataset size, an integer caps the selection
 export BATCH_SIZE="${BATCH_SIZE:-100}"
 export GENERATION_JSONL="${GENERATION_JSONL:-}"  # Existing evaluation generations.jsonl for judge-only
 
