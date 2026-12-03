@@ -10,43 +10,43 @@ def rubric(*ids):
     return [{"criterion_id": cid, "description": "Nêu trách nhiệm.", "evidence": "Có nghĩa vụ."} for cid in ids]
 
 
-def grade(cid="C3", score=2, *, quote="Có nghĩa vụ.", problem=None):
-    return {"criterion_id": cid, "score": score, "evidence_from_model_answer": [quote] if quote else [],
-            "explanation": "Xác định nghĩa vụ của chủ thể.", "reference_problem": problem}
+def grade(cid="C3", score=2, *, explanation="Model xác định đúng nghĩa vụ của chủ thể.", problem=None):
+    return {"criterion_id": cid, "score": score, "explanation": explanation, "reference_problem": problem}
 
 
 def encode(rows):
     return json.dumps({"criterion_scores": rows}, ensure_ascii=False)
 
 
-def test_exact_excerpt_uses_unicode_and_whitespace_normalization():
-    rows = [grade(), grade("C7", 0, quote="")]
-    answer = "  Co\u0301\nnghĩa vụ.\n"
-    assert parse_scores(encode(rows), rubric("C3", "C7"), answer) == rows
+def test_semantic_explanations_for_each_score():
+    rows = [grade(explanation="Model xác định đúng bên có nghĩa vụ thanh toán."),
+            grade("C7", 1, explanation="Model xác định đúng nghĩa vụ nhưng chưa nêu số tiền."),
+            grade("C9", 0, explanation="Model bỏ sót thời hạn thanh toán được yêu cầu.")]
+    assert parse_scores(encode(rows), rubric("C3", "C7", "C9")) == rows
     assert score_components(rows) == {
-        "criterion_count": 2, "max_points": 4, "earned_points": 2, "sample_score": 0.5, "sample_score_10": 5,
+        "criterion_count": 3, "max_points": 6, "earned_points": 3, "sample_score": 0.5, "sample_score_10": 5,
     }
 
 
 @pytest.mark.parametrize("rows", [
     [grade(score=3)], [grade(score=True)], [grade(score=1.0)],
-    [grade("C1")], [grade(), grade()], [], [grade(quote="Diễn giải không có trong bài.")],
-    [grade(score=1, quote=None)], [grade(score=None, problem=" ")],
-    [grade(score=0, problem="Không hợp lệ.")], [{**grade(), "explanation": " "}],
+    [grade("C1")], [grade(), grade()], [],
+    [grade(score=None)], [grade(score=None, problem=" ")], [grade(score=0, problem="Không hợp lệ.")],
+    [grade(explanation=" ")], [{key: value for key, value in grade().items() if key != "explanation"}],
 ])
-def test_invalid_scores_explanations_quotes_and_ids_are_rejected(rows):
+def test_invalid_scores_explanations_and_ids_are_rejected(rows):
     with pytest.raises(ValueError):
-        parse_scores(encode(rows), rubric("C3"), "Có nghĩa vụ.")
+        parse_scores(encode(rows), rubric("C3"))
 
 
 def test_mapping_keeps_rubric_order():
     with pytest.raises(ValueError, match="in rubric order"):
-        parse_scores(encode([grade("C7"), grade("C3")]), rubric("C3", "C7"), "Có nghĩa vụ.")
+        parse_scores(encode([grade("C7"), grade("C3")]), rubric("C3", "C7"))
 
 
 def test_null_marks_whole_sample_unscored_and_preserves_full_denominator():
-    rows = [grade(), grade("C7", None, quote=None, problem="Gold và rubric mâu thuẫn về chủ thể.")]
-    assert parse_scores(encode(rows), rubric("C3", "C7"), "Có nghĩa vụ.") == rows
+    rows = [grade(), grade("C7", None, problem="Gold và rubric mâu thuẫn về chủ thể.")]
+    assert parse_scores(encode(rows), rubric("C3", "C7")) == rows
     assert score_components(rows) == {
         "criterion_count": 2, "max_points": 4, "earned_points": None, "sample_score": None, "sample_score_10": None,
     }

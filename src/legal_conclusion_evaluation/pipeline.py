@@ -162,7 +162,7 @@ async def _execute(config: EvaluationConfig, journal: RunJournal, generator_tran
             try:
                 raw, scores, calls = await judge.request(
                     sample.doc_name, sample.judge_input(answer),
-                    parse=lambda content: parse_scores(content, sample.criteria, answer),
+                    parse=lambda content: parse_scores(content, sample.criteria),
                 )
             except TechnicalError as exc:
                 judge_failed += 1

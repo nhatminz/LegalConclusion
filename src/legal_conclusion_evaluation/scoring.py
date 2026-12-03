@@ -4,7 +4,6 @@ import re
 from functools import lru_cache
 from importlib.resources import files
 from statistics import mean
-from unicodedata import normalize
 
 from jsonschema import Draft202012Validator
 
@@ -24,11 +23,7 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(judge_schema())
 
 
-def _quote(text: str) -> str:
-    return " ".join(normalize("NFC", text).split())
-
-
-def parse_scores(raw: str, criteria: list[dict], answer: str) -> list[dict]:
+def parse_scores(raw: str, criteria: list[dict]) -> list[dict]:
     content = raw.strip().removeprefix("\ufeff").strip()
     fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content, flags=re.IGNORECASE | re.DOTALL)
     value = strict_json(fenced[1] if fenced else content)
@@ -39,7 +34,6 @@ def parse_scores(raw: str, criteria: list[dict], answer: str) -> list[dict]:
     if [row["criterion_id"] for row in rows] != [row["criterion_id"] for row in criteria]:
         raise ValueError("Return exactly one score for each rubric criterion_id in rubric order")
 
-    answer_text = _quote(answer)
     for row in rows:
         criterion_id, score = row["criterion_id"], row["score"]
         require_text(row["explanation"], f"{criterion_id}.explanation")
@@ -48,13 +42,6 @@ def parse_scores(raw: str, criteria: list[dict], answer: str) -> list[dict]:
             require_text(problem, f"{criterion_id}.reference_problem for a null score")
         elif type(score) is not int or problem is not None:
             raise ValueError(f"{criterion_id} requires integer score 0–2 and null reference_problem")
-        excerpts = row["evidence_from_model_answer"]
-        if score in (1, 2) and not excerpts:
-            raise ValueError(f"{criterion_id} requires an excerpt for a score of 1 or 2")
-        for excerpt in excerpts:
-            normalized = _quote(excerpt)
-            if not normalized or normalized not in answer_text:
-                raise ValueError(f"{criterion_id}: evidence_from_model_answer must quote the model answer")
     return rows
 
 

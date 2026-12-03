@@ -137,7 +137,7 @@ Với mỗi role, pipeline ưu tiên effort riêng, rồi thinking mode riêng, 
 
 ## Đánh giá model Rule Conclusion trên B200
 
-Pipeline đánh giá đọc rubric đã chỉnh tay từ `$PROJECT_ROOT/input/final/final_570_rule_conclusion_revised.jsonl` theo mặc định. Dùng `INPUT_JSONL` để chọn phiên bản benchmark khác. Model nhận toàn bộ facts, issues, rules và application. Trường `input` có thể là object JSON, chuỗi chứa object JSON, hoặc văn bản đầu vào đã trình bày sẵn. Với văn bản, đặt gold và rubric ở các trường riêng của record. Judge nhận thêm gold, rubric và nguyên văn bài làm. Các artifact nằm trong `$PROJECT_ROOT/outputs/evaluation/<RUN_ID>/` theo mặc định.
+Pipeline đánh giá đọc rubric đã chỉnh tay từ `$PROJECT_ROOT/input/final/final_570_rule_conclusion_revised.jsonl` theo mặc định. Dùng `INPUT_JSONL` để chọn phiên bản benchmark khác. Model nhận toàn bộ facts, issues, rules và application. Trường `input` có thể là object JSON, chuỗi chứa object JSON, hoặc văn bản đầu vào đã trình bày sẵn. Với văn bản, đặt gold và rubric ở các trường riêng của record. Judge nhận thêm gold, rubric và nguyên văn bài làm. Judge chấm theo ý nghĩa pháp lý và giải thích cụ thể nội dung model đã trả lời đúng, sai hoặc còn thiếu ở từng criterion. Các artifact nằm trong `$PROJECT_ROOT/outputs/evaluation/<RUN_ID>/` theo mặc định.
 
 ### Kiểm tra dataset và chạy thử
 
@@ -178,7 +178,7 @@ Model được đánh giá mặc định dùng `default`, tức là dùng cấu 
 
 ### Chấm bài làm đã lưu và resume
 
-Chấm lại `generations.jsonl` từ một lượt evaluation bằng `RUN_ID` mới. Pipeline đối chiếu hash bài làm, dữ liệu và ID từng mẫu. Nếu nguồn chỉ có một phần bài làm, `summary.json` liệt kê các mẫu còn thiếu dưới `missing_generation_doc_names`.
+Để chấm lại bài làm từ một phiên bản Judge trước, tạo `RUN_ID` mới ở chế độ `judge-only` và trỏ `GENERATION_JSONL` tới file bài làm của run cũ. Dùng cùng phiên bản dataset qua `INPUT_JSONL`. Pipeline đối chiếu hash bài làm, dữ liệu và ID từng mẫu, rồi lưu điểm của Judge hiện tại vào run mới. Nếu nguồn chỉ có một phần bài làm, `summary.json` liệt kê các mẫu còn thiếu dưới `missing_generation_doc_names`.
 
 ```bash
 MODE=judge-only RUN_ID=eval_qwen3_rejudge LIMIT=all \
@@ -186,7 +186,7 @@ MODE=judge-only RUN_ID=eval_qwen3_rejudge LIMIT=all \
   bash scripts/evaluate_conclusion.sh
 ```
 
-Để tiếp tục lượt đã dừng, dùng cùng `RUN_ID`, `MODE`, `LIMIT`, dataset và cấu hình request. Có thể thay đổi batch, concurrency, timeout, retry và API key. Với `judge-only`, giữ cùng file nguồn và nội dung của file. Nếu bước Judge lỗi sau khi bài đã lưu, resume đọc lại bài từ checkpoint và gọi lại Judge.
+Resume yêu cầu cùng `RUN_ID`, `MODE`, `LIMIT`, dataset, cấu hình request và checksum của prompt, schema và code. Có thể thay đổi batch, concurrency, timeout, retry và API key. Với `judge-only`, giữ cùng file nguồn và nội dung của file. Nếu bước Judge lỗi sau khi bài đã lưu, resume đọc lại bài từ checkpoint và gọi lại Judge.
 
 ```bash
 MODE=full RESUME=1 RUN_ID=eval_qwen3_full LIMIT=all bash scripts/evaluate_conclusion.sh
@@ -202,11 +202,11 @@ MODE=judge-only RESUME=1 RUN_ID=eval_qwen3_rejudge LIMIT=all \
 | --- | --- |
 | `config.json` | Cấu hình, tham số thinking thực tế và checksum của dữ liệu, prompt, schema và code |
 | `generations.jsonl` | Bài làm nguyên văn, model, hash nhận dạng và metadata gọi API |
-| `evaluations.jsonl` | Điểm, trích dẫn, giải thích từng criterion, kết quả Judge nguyên văn và điểm mẫu |
-| `summary.json` | Counts, Conclusion Score tổng thể và theo category, cùng các mẫu chưa có điểm |
+| `evaluations.jsonl` | Điểm, giải thích và vấn đề tham chiếu nếu có của từng criterion, kết quả Judge nguyên văn và điểm mẫu |
+| `summary.json` | Counts, Conclusion Score (CMDRS) tổng thể và theo category, cùng các mẫu chưa có điểm |
 | `errors.jsonl`, `run.log` | Lỗi, lần retry và kết quả xử lý |
 
-Conclusion Score là trung bình điểm của các mẫu. Điểm mỗi mẫu bằng tổng điểm các criterion chia cho hai lần số criterion. Nếu một criterion có điểm `null` kèm lỗi tham chiếu, toàn mẫu vào `needs_review` và giữ đầy đủ điểm của các criterion còn lại. Khi `complete_score=false`, điểm báo cáo chỉ là trung bình tạm thời trên `score_denominator` mẫu đã chấm được. Kết quả toàn bộ benchmark có `counts.selected = counts.scored = counts.input`. Khi so sánh model, kiểm tra `scored_set_sha256` để xác nhận hai lượt dùng cùng tập mẫu đã chấm. Exit code `0` biểu thị validate thành công hoặc toàn bộ mẫu được chọn có điểm.
+Conclusion Score (CMDRS) là trung bình điểm của các mẫu. Điểm mỗi mẫu bằng tổng điểm các criterion chia cho hai lần số criterion. Nếu một criterion có điểm `null` kèm lỗi tham chiếu, toàn mẫu vào `needs_review` và giữ đầy đủ điểm của các criterion còn lại. Khi `complete_score=false`, điểm báo cáo chỉ là trung bình tạm thời trên `score_denominator` mẫu đã chấm được. Kết quả toàn bộ benchmark có `counts.selected = counts.scored = counts.input`. Khi so sánh model, kiểm tra `scored_set_sha256` để xác nhận hai lượt dùng cùng tập mẫu đã chấm. Exit code `0` biểu thị validate thành công hoặc toàn bộ mẫu được chọn có điểm.
 
 ## Test trên máy phát triển
 

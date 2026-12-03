@@ -27,7 +27,12 @@ class RunJournal:
         config_path = self.path / "config.json"
         if config.resume:
             saved = strict_json(config_path.read_text("utf-8"))
-            if not isinstance(saved, dict) or saved.get("identity") != snapshot["identity"]:
+            previous = saved.get("identity") if isinstance(saved, dict) else None
+            current = snapshot["identity"]
+            if isinstance(previous, dict) and previous.get("judge_schema_sha256") != current["judge_schema_sha256"]:
+                raise ValueError("Resume Judge schema differs from config.json. Start a new RUN_ID with MODE=judge-only "
+                                 "and GENERATION_JSONL pointing to the old run's generations.jsonl.")
+            if previous != current:
                 raise ValueError("Resume identity differs from config.json (input, source, selection, model or code)")
         else:
             atomic_json(config_path, snapshot)
@@ -74,7 +79,7 @@ class RunJournal:
         raw = row.get("raw_judge_response")
         if not isinstance(raw, str) or row.get("judge_model") != self.config.judge.model:
             raise ValueError(f"Invalid Judge response or model in checkpoint for {name}")
-        scores = parse_scores(raw, sample.criteria, generation["raw_response"])
+        scores = parse_scores(raw, sample.criteria)
         components = score_components(scores)
         if (row.get("criterion_scores") != scores or row.get("score_components") != components
                 or row.get("needs_review") is not (components["sample_score"] is None)):

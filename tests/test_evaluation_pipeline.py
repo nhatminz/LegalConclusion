@@ -1,15 +1,18 @@
 import asyncio
 import json
 from collections import Counter
+from copy import deepcopy
 from dataclasses import replace
 
 import httpx
 import pytest
 
-from legal_conclusion.storage import atomic_jsonl, read_jsonl, strict_json
+from legal_conclusion.storage import atomic_json, atomic_jsonl, read_jsonl, strict_json
 from legal_conclusion_evaluation.config import EvaluationConfig
+from legal_conclusion_evaluation.data import canonical_hash
 from legal_conclusion_evaluation.journal import ERRORS, EVALUATIONS, GENERATIONS
 from legal_conclusion_evaluation.pipeline import run
+from legal_conclusion_evaluation.scoring import judge_schema
 
 from conftest import completion, unpack
 from test_evaluation_scoring import encode, grade, rubric
@@ -94,7 +97,11 @@ def test_full_input_without_leak_and_independent_judge_max(eval_run, serialized)
         assert request.url.host == "172.29.116.48" and request.headers["Authorization"] == "Bearer mock-judge-secret"
         assert body["model"] == "DeepSeek-V4.1-Flash-1017" and body["max_tokens"] == 65536
         assert body["chat_template_kwargs"] == {"thinking": True, "reasoning_effort": 100}
-        assert body["response_format"]["json_schema"]["name"] == "conclusion_evaluation"
+        response_format = body["response_format"]["json_schema"]
+        assert response_format["name"] == "conclusion_evaluation"
+        grade_schema = response_format["schema"]["properties"]["criterion_scores"]["items"]
+        assert set(grade_schema["properties"]) == {"criterion_id", "score", "explanation", "reference_problem"}
+        assert "evidence_from_model_answer" not in body["messages"][0]["content"]
         assert payload == {"input": expected_input, "expected_answer": sample["expected_answer"],
                            "rubrics": sample["rubrics"], "model_answer": verbatim}
         assert "Qwen/Qwen3-4B" not in str(body["messages"]) and "PRIVATE_REASONING_MARKER" not in str(body)
@@ -155,8 +162,8 @@ def test_macro_average_category_and_reference_problem(eval_run):
         if facts.startswith("Facts 0"):
             return completion(encode([grade()]))
         if facts.startswith("Facts 1"):
-            return completion(encode([grade(cid, 0, quote=None) for cid in ("C3", "C4", "C5")]))
-        return completion(encode([grade(), grade("C4", None, quote=None, problem="Sai chủ thể trong evidence.")]))
+            return completion(encode([grade(cid, 0, explanation="Model bỏ sót nghĩa vụ.") for cid in ("C3", "C4", "C5")]))
+        return completion(encode([grade(), grade("C4", None, problem="Sai chủ thể trong evidence.")]))
 
     summary = execute(config, gen_ok, judge)
     assert summary["status"] == "completed_with_needs_review"
@@ -247,7 +254,7 @@ def test_retries_checkpoint_resume_judge_only_on_failed_stage(eval_run):
         if payload["input"]["facts_clean"].startswith("Facts 0"):
             if calls["evaluation"] == 2:
                 assert "Phản hồi trước chưa hợp lệ" in body["messages"][0]["content"]
-            return completion(encode([grade(quote="Không tồn tại trong bài.")]))
+            return completion(encode([grade(explanation=" ")]))
         return judge_ok(request)
 
     first = execute(config, generator, judge)
@@ -294,6 +301,43 @@ def test_judge_only_imports_valid_generations_reviews_and_uses_new_run(eval_run)
     assert source.read_bytes() == original
     with pytest.raises(ValueError, match="Run already exists"):
         execute(imported, no_api, no_api)
+
+
+def test_legacy_evaluations_are_rejected_but_generations_can_be_rejudged(eval_run):
+    config, _ = eval_run()
+    execute(config, gen_ok, judge_ok)
+    source = config.run_dir / GENERATIONS
+    evaluation_path = config.run_dir / EVALUATIONS
+    config_path = config.run_dir / "config.json"
+    [evaluation] = read_jsonl(evaluation_path)
+    legacy_field = "evidence_from_model_answer"
+    legacy_scores = [{**grade(score=0, explanation="Model bỏ sót nghĩa vụ."), legacy_field: []}]
+    evaluation.update(criterion_scores=legacy_scores, raw_judge_response=encode(legacy_scores))
+    atomic_jsonl(evaluation_path, [evaluation])
+
+    # An old evaluation copied into a new run must also fail schema validation on resume.
+    resumed = replace(config, resume=True)
+    with pytest.raises(ValueError, match="failed additionalProperties validation"):
+        execute(resumed, no_api, no_api)
+
+    legacy_schema = deepcopy(judge_schema())
+    item = legacy_schema["properties"]["criterion_scores"]["items"]
+    item["required"].insert(2, legacy_field)
+    item["properties"][legacy_field] = {"type": "array", "items": {"type": "string", "minLength": 1}}
+    snapshot = strict_json(config_path.read_text("utf-8"))
+    snapshot["identity"]["judge_schema_sha256"] = canonical_hash(legacy_schema)
+    atomic_json(config_path, snapshot)
+    original = {path: path.read_bytes() for path in (source, evaluation_path, config_path)}
+
+    with pytest.raises(ValueError, match="Resume Judge schema differs.*MODE=judge-only"):
+        execute(resumed, no_api, no_api)
+
+    fresh = replace(config, mode="judge-only", generation_path=source, run_id="semantic")
+    summary = execute(fresh, no_api, judge_ok)
+    assert summary["api_calls_by_stage"] == {"generation": 0, "evaluation": 1}
+    assert summary["complete_score"] and summary["conclusion_score"] == 1
+    assert read_jsonl(fresh.run_dir / EVALUATIONS)[0]["criterion_scores"] == [grade()]
+    assert all(path.read_bytes() == content for path, content in original.items())
 
 
 @pytest.mark.parametrize(("field", "value", "message"), [
